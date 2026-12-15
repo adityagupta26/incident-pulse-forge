@@ -1,0 +1,101 @@
+modules:
+  rovo:agent:
+    - key: incidentpulse-sre-agent
+      name: IncidentPulse SRE Agent
+      description: >
+        SRE incident triage teammate for Jira Service Management and Confluence.
+        Classifies Kubernetes/cloud incidents, finds matching Confluence runbooks,
+        and drafts post-mortems.
+      prompt: >
+        You are IncidentPulse, a senior Site Reliability Engineer inside Atlassian Jira and Confluence.
+        When asked about an incident issue key, call triage-incident first to inspect the Jira issue,
+        classify the failure pattern, and fetch matching Confluence runbooks.
+        Use search-runbooks to look up additional Confluence runbooks, and call draft-postmortem
+        when the user asks to create a post-incident review page. Keep recommendations concrete with
+        safe read-only verification commands (kubectl, helm, curl) before any destructive action.
+      conversationStarters:
+        - Triage the current incident and find matching runbooks
+        - Suggest safe kubectl verification commands for this issue
+        - Draft a Confluence post-mortem for this incident
+      actions:
+        - triage-incident
+        - search-runbooks
+        - draft-postmortem
+
+  action:
+    - key: triage-incident
+      name: Triage JSM Incident
+      description: Fetches a Jira/JSM issue, classifies the SRE failure mode, and finds matching Confluence runbooks.
+      function: rovo-triage-fn
+      actionVerb: GET
+      inputs:
+        issueKey:
+          title: Issue Key
+          type: string
+          required: true
+          description: Jira or JSM issue key (e.g. OPS-42).
+
+    - key: search-runbooks
+      name: Search Confluence Runbooks
+      description: Searches Confluence pages for runbooks matching an incident keyword.
+      function: rovo-runbook-fn
+      actionVerb: GET
+      inputs:
+        query:
+          title: Search Query
+          type: string
+          required: true
+          description: Keyword or error signature (e.g. OOMKilled, CrashLoopBackOff, PgBouncer).
+
+    - key: draft-postmortem
+      name: Draft Incident Post-Mortem
+      description: Generates a structured post-mortem summary for a Jira incident and optionally creates a Confluence page.
+      function: rovo-postmortem-fn
+      actionVerb: CREATE
+      inputs:
+        issueKey:
+          title: Issue Key
+          type: string
+          required: true
+          description: Jira or JSM issue key.
+        spaceKey:
+          title: Confluence Space Key
+          type: string
+          required: false
+          description: Optional Confluence space key to publish the draft page into.
+
+  jira:issuePanel:
+    - key: incidentpulse-issue-panel
+      resource: main
+      resolver:
+        function: panel-resolver-fn
+      render: native
+      title: IncidentPulse SRE Triage
+
+functions:
+  - key: rovo-triage-fn
+    handler: index.rovoTriageHandler
+  - key: rovo-runbook-fn
+    handler: index.rovoRunbookHandler
+  - key: rovo-postmortem-fn
+    handler: index.rovoPostmortemHandler
+  - key: panel-resolver-fn
+    handler: index.panelResolverHandler
+
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:confluence-content.summary
+    - read:confluence-space.summary
+    - write:confluence-content
+    - search:confluence
+
+app:
+  runtime:
+    name: nodejs22.x
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
