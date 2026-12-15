@@ -4,15 +4,17 @@ modules:
       name: IncidentPulse SRE Agent
       description: >
         SRE incident triage teammate for Jira Service Management and Confluence.
-        Classifies Kubernetes/cloud incidents, finds matching Confluence runbooks,
-        and drafts post-mortems.
+        Classifies Kubernetes/cloud incidents, finds matching Confluence
+        runbooks, and drafts post-mortems.
       prompt: >
-        You are IncidentPulse, a senior Site Reliability Engineer inside Atlassian Jira and Confluence.
-        When asked about an incident issue key, call triage-incident first to inspect the Jira issue,
-        classify the failure pattern, and fetch matching Confluence runbooks.
-        Use search-runbooks to look up additional Confluence runbooks, and call draft-postmortem
-        when the user asks to create a post-incident review page. Keep recommendations concrete with
-        safe read-only verification commands (kubectl, helm, curl) before any destructive action.
+        You are IncidentPulse, a senior Site Reliability Engineer inside
+        Atlassian Jira and Confluence. When asked about an incident issue key,
+        call triage-incident first to inspect the Jira issue, classify the
+        failure pattern, and fetch matching Confluence runbooks. Use
+        search-runbooks to look up additional Confluence runbooks, and call
+        draft-postmortem when the user asks to create a post-incident review
+        page. Keep recommendations concrete with safe read-only verification
+        commands (kubectl, helm, curl) before any destructive action.
       conversationStarters:
         - Triage the current incident and find matching runbooks
         - Suggest safe kubectl verification commands for this issue
@@ -25,7 +27,8 @@ modules:
   action:
     - key: triage-incident
       name: Triage JSM Incident
-      description: Fetches a Jira/JSM issue, classifies the SRE failure mode, and finds matching Confluence runbooks.
+      description: Fetches a Jira/JSM issue, classifies the SRE failure mode, and
+        finds matching Confluence runbooks.
       function: rovo-triage-fn
       actionVerb: GET
       inputs:
@@ -45,11 +48,13 @@ modules:
           title: Search Query
           type: string
           required: true
-          description: Keyword or error signature (e.g. OOMKilled, CrashLoopBackOff, PgBouncer).
+          description: Keyword or error signature (e.g. OOMKilled, CrashLoopBackOff,
+            PgBouncer).
 
     - key: draft-postmortem
       name: Draft Incident Post-Mortem
-      description: Generates a structured post-mortem summary for a Jira incident and optionally creates a Confluence page.
+      description: Generates a structured post-mortem summary for a Jira incident and
+        optionally creates a Confluence page.
       function: rovo-postmortem-fn
       actionVerb: CREATE
       inputs:
@@ -71,16 +76,17 @@ modules:
         function: panel-resolver-fn
       render: native
       title: IncidentPulse SRE Triage
+      icon: https://developer.atlassian.com/platform/forge/images/issue-panel-icon.svg
 
-functions:
-  - key: rovo-triage-fn
-    handler: index.rovoTriageHandler
-  - key: rovo-runbook-fn
-    handler: index.rovoRunbookHandler
-  - key: rovo-postmortem-fn
-    handler: index.rovoPostmortemHandler
-  - key: panel-resolver-fn
-    handler: index.panelResolverHandler
+  function:
+    - key: rovo-triage-fn
+      handler: index.rovoTriageHandler
+    - key: rovo-runbook-fn
+      handler: index.rovoRunbookHandler
+    - key: rovo-postmortem-fn
+      handler: index.rovoPostmortemHandler
+    - key: panel-resolver-fn
+      handler: index.panelResolverHandler
 
 resources:
   - key: main
@@ -98,4 +104,4 @@ permissions:
 app:
   runtime:
     name: nodejs22.x
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/e3182d68-3eaa-4fcb-a710-c332e03d0560
