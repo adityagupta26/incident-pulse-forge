@@ -99,6 +99,8 @@ permissions:
     - read:confluence-content.summary
     - read:confluence-space.summary
     - write:confluence-content
+    - read:space:confluence
+    - write:page:confluence
     - search:confluence
 
 app:
