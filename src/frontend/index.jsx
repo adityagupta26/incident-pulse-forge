@@ -41,7 +41,7 @@ const App = () => {
       const list = spacesRes?.spaces || [];
       setSpaces(list);
       if (list.length > 0 && !selectedSpace) {
-        setSelectedSpace({ label: `${list[0].name} (${list[0].key})`, value: list[0].key });
+        setSelectedSpace({ label: `${list[0].name} (${list[0].key})`, value: list[0].key, spaceId: list[0].id || '' });
       }
     } catch (err) {
       setError(err.message || 'Failed to triage issue');
@@ -87,7 +87,10 @@ const App = () => {
     setPublishedPage(null);
     setBusyAction('publish');
     try {
-      const res = await invoke('publishPostMortem', { spaceKey });
+      const res = await invoke('publishPostMortem', {
+        spaceKey,
+        spaceId: selectedSpace?.spaceId || '',
+      });
       setPostMortem(res.markdown || '');
       setPublishedPage(res.page || null);
     } catch (err) {
@@ -121,7 +124,11 @@ const App = () => {
   const severityAppearance = triage.severity === 'SEV-1' ? 'important' : 'primary';
   const confidenceAppearance =
     triage.confidence === 'High' ? 'success' : triage.confidence === 'Medium' ? 'inprogress' : 'default';
-  const spaceOptions = spaces.map((s) => ({ label: `${s.name} (${s.key})`, value: s.key }));
+  const spaceOptions = spaces.map((s) => ({
+    label: `${s.name} (${s.key})`,
+    value: s.key,
+    spaceId: s.id || '',
+  }));
 
   return (
     <Stack space="space.150">

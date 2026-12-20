@@ -41,26 +41,30 @@ async function searchConfluenceRunbooks(query) {
 
 async function listConfluenceSpaces() {
   const seen = new Map();
-  const addSpace = (key, name) => {
-    const cleanKey = String(key || '').trim();
+  const addSpace = (id, key, name) => {
+    const cleanKey = String(key || id || '').trim();
     if (cleanKey && !seen.has(cleanKey)) {
-      seen.set(cleanKey, { key: cleanKey, name: String(name || cleanKey).trim() });
+      seen.set(cleanKey, {
+        id: id ? String(id) : '',
+        key: cleanKey,
+        name: String(name || cleanKey).trim(),
+      });
     }
   };
 
-  // 1. Confluence REST API v1 spaces endpoint
+  // 1. Confluence REST API v2 spaces endpoint
   try {
-    const res = await api.asApp().requestConfluence(route`/wiki/rest/api/space?limit=25`);
+    const res = await api.asApp().requestConfluence(route`/wiki/api/v2/spaces?limit=25`);
     if (res.ok) {
       const data = await res.json();
       for (const space of data.results || []) {
-        addSpace(space.key, space.name);
+        addSpace(space.id, space.key, space.name);
       }
     } else {
-      console.warn(`listConfluenceSpaces v1 failed: ${res.status}`);
+      console.warn(`listConfluenceSpaces v2 failed: ${res.status}`);
     }
   } catch (err) {
-    console.warn(`listConfluenceSpaces v1 error: ${err.message}`);
+    console.warn(`listConfluenceSpaces v2 error: ${err.message}`);
   }
 
   // 2. Fallback: extract spaces from accessible pages via CQL search (uses verified search:confluence scope)
@@ -74,11 +78,11 @@ async function listConfluenceSpaces() {
         const data = await res.json();
         for (const page of data.results || []) {
           if (page.space?.key) {
-            addSpace(page.space.key, page.space.name || page.space.key);
+            addSpace(page.space.id, page.space.key, page.space.name || page.space.key);
           } else {
             const match = String(page._links?.webui || '').match(/\/spaces\/([^/]+)\//);
             if (match && match[1]) {
-              addSpace(match[1], match[1]);
+              addSpace('', match[1], match[1]);
             }
           }
         }
@@ -93,34 +97,50 @@ async function listConfluenceSpaces() {
   return Array.from(seen.values());
 }
 
-async function publishConfluencePostMortem(result, spaceKey) {
+async function resolveSpaceId(spaceKey, providedSpaceId) {
+  if (providedSpaceId) return String(providedSpaceId);
+  const spaces = await listConfluenceSpaces();
+  const match = spaces.find((s) => s.key === spaceKey || s.id === spaceKey);
+  if (match?.id) return String(match.id);
+
+  const res = await api.asApp().requestConfluence(route`/wiki/api/v2/spaces?keys=${spaceKey}&limit=1`);
+  if (res.ok) {
+    const data = await res.json();
+    if (data.results?.[0]?.id) {
+      return String(data.results[0].id);
+    }
+  }
+  throw new Error(`Could not resolve numeric spaceId for Confluence space "${spaceKey}".`);
+}
+
+async function publishConfluencePostMortem(result, spaceKey, providedSpaceId) {
   const cleanSpaceKey = String(spaceKey || '').trim();
-  if (!cleanSpaceKey) {
+  if (!cleanSpaceKey && !providedSpaceId) {
     throw new Error('A Confluence spaceKey is required to publish a post-mortem page.');
   }
+  const spaceId = await resolveSpaceId(cleanSpaceKey, providedSpaceId);
   const timestamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
   const title = `Post-Mortem: ${result.issueKey} — ${result.summary} (${timestamp} UTC)`;
   const storageValue = buildPostMortemStorageHtml(result);
 
-  const res = await api.asApp().requestConfluence(route`/wiki/rest/api/content`, {
+  // Confluence REST API v2 (v1 POST /wiki/rest/api/content returns 410 Gone)
+  const res = await api.asApp().requestConfluence(route`/wiki/api/v2/pages`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      type: 'page',
+      spaceId,
+      status: 'current',
       title,
-      space: { key: cleanSpaceKey },
       body: {
-        storage: {
-          value: storageValue,
-          representation: 'storage',
-        },
+        representation: 'storage',
+        value: storageValue,
       },
     }),
   });
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Failed to create Confluence page in space "${cleanSpaceKey}": ${res.status} ${text}`);
+    throw new Error(`Failed to create Confluence page in space "${cleanSpaceKey || spaceId}": ${res.status} ${text}`);
   }
 
   const page = await res.json();
@@ -129,7 +149,8 @@ async function publishConfluencePostMortem(result, spaceKey) {
     pageId: page.id,
     title: page.title,
     url: `${baseUrl}${page._links?.webui || ''}`,
-    spaceKey: cleanSpaceKey,
+    spaceKey: cleanSpaceKey || spaceId,
+    spaceId,
   };
 }
 
@@ -202,8 +223,9 @@ resolver.define('generatePostMortem', async (req) => {
 resolver.define('publishPostMortem', async (req) => {
   const issueKey = getIssueKey(req);
   const spaceKey = req.payload?.spaceKey;
+  const spaceId = req.payload?.spaceId;
   const result = await triageIssueByKey(issueKey);
-  const page = await publishConfluencePostMortem(result, spaceKey);
+  const page = await publishConfluencePostMortem(result, spaceKey, spaceId);
   const markdown = buildPostMortemMarkdown(result);
   return { ...result, markdown, page };
 });
