@@ -41,7 +41,7 @@ async function searchConfluenceRunbooks(query) {
 
 async function listConfluenceSpaces() {
   const res = await api.asApp().requestConfluence(
-    route`/wiki/rest/api/space?type=global&limit=25`
+    route`/wiki/rest/api/space?limit=25`
   );
   if (!res.ok) {
     return [];
