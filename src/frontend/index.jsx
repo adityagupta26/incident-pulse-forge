@@ -7,7 +7,9 @@ import ForgeReconciler, {
   Heading,
   Inline,
   Link,
+  Lozenge,
   SectionMessage,
+  Select,
   Stack,
   Text,
 } from '@forge/react';
@@ -15,16 +17,30 @@ import { invoke } from '@forge/bridge';
 
 const App = () => {
   const [data, setData] = useState(null);
+  const [spaces, setSpaces] = useState([]);
+  const [selectedSpace, setSelectedSpace] = useState(null);
   const [postMortem, setPostMortem] = useState('');
+  const [publishedPage, setPublishedPage] = useState(null);
+  const [commentNotice, setCommentNotice] = useState('');
+  const [busyAction, setBusyAction] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
   const runTriage = async () => {
     setLoading(true);
     setError('');
+    setCommentNotice('');
     try {
-      const res = await invoke('triageCurrentIssue');
-      setData(res);
+      const [triageRes, spacesRes] = await Promise.all([
+        invoke('triageCurrentIssue'),
+        invoke('listSpaces').catch(() => ({ spaces: [] })),
+      ]);
+      setData(triageRes);
+      const list = spacesRes?.spaces || [];
+      setSpaces(list);
+      if (list.length > 0 && !selectedSpace) {
+        setSelectedSpace({ label: `${list[0].name} (${list[0].key})`, value: list[0].key });
+      }
     } catch (err) {
       setError(err.message || 'Failed to triage issue');
     } finally {
@@ -34,11 +50,47 @@ const App = () => {
 
   const handleDraftPostMortem = async () => {
     setError('');
+    setBusyAction('draft');
     try {
       const res = await invoke('generatePostMortem');
       setPostMortem(res.markdown || '');
     } catch (err) {
       setError(err.message || 'Failed to generate post-mortem');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handlePostComment = async () => {
+    setError('');
+    setCommentNotice('');
+    setBusyAction('comment');
+    try {
+      const res = await invoke('postTriageComment');
+      setCommentNotice(`Posted triage brief to ${res.issueKey} (comment #${res.commentId}).`);
+    } catch (err) {
+      setError(err.message || 'Failed to post triage comment');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handlePublishPage = async () => {
+    if (!selectedSpace?.value) {
+      setError('Select a Confluence space first.');
+      return;
+    }
+    setError('');
+    setPublishedPage(null);
+    setBusyAction('publish');
+    try {
+      const res = await invoke('publishPostMortem', { spaceKey: selectedSpace.value });
+      setPostMortem(res.markdown || '');
+      setPublishedPage(res.page || null);
+    } catch (err) {
+      setError(err.message || 'Failed to publish Confluence post-mortem');
+    } finally {
+      setBusyAction('');
     }
   };
 
@@ -50,7 +102,7 @@ const App = () => {
     return <Text>Analyzing incident &amp; searching Confluence runbooks...</Text>;
   }
 
-  if (error) {
+  if (error && !data) {
     return (
       <SectionMessage appearance="error" title="Triage Error">
         <Text>{error}</Text>
@@ -63,14 +115,41 @@ const App = () => {
   }
 
   const { triage, runbooks } = data;
-  const appearance = triage.severity === 'SEV-1' ? 'important' : 'primary';
+  const severityAppearance = triage.severity === 'SEV-1' ? 'important' : 'primary';
+  const confidenceAppearance =
+    triage.confidence === 'High' ? 'success' : triage.confidence === 'Medium' ? 'inprogress' : 'default';
+  const spaceOptions = spaces.map((s) => ({ label: `${s.name} (${s.key})`, value: s.key }));
 
   return (
     <Stack space="space.150">
-      <Inline space="space.100" alignBlock="center">
-        <Badge appearance={appearance}>{triage.severity}</Badge>
-        <Heading as="h3">{triage.category}</Heading>
+      <Inline space="space.100" alignBlock="center" shouldWrap>
+        <Badge appearance={severityAppearance}>{triage.severity}</Badge>
+        <Lozenge appearance={confidenceAppearance}>{triage.confidence} confidence</Lozenge>
+        <Lozenge appearance="moved">{triage.ownerTeam}</Lozenge>
       </Inline>
+
+      <Heading as="h3">{triage.category}</Heading>
+
+      {error ? (
+        <SectionMessage appearance="error" title="Action Error">
+          <Text>{error}</Text>
+        </SectionMessage>
+      ) : null}
+
+      {commentNotice ? (
+        <SectionMessage appearance="success" title="Comment Posted">
+          <Text>{commentNotice}</Text>
+        </SectionMessage>
+      ) : null}
+
+      {publishedPage ? (
+        <SectionMessage appearance="success" title="Confluence Post-Mortem Published">
+          <Text>
+            Created <Link href={publishedPage.url}>{publishedPage.title}</Link> in space{' '}
+            {publishedPage.spaceKey}.
+          </Text>
+        </SectionMessage>
+      ) : null}
 
       <Text>
         <Text weight="bold">Blast radius:</Text> {triage.blastRadius}
@@ -78,11 +157,25 @@ const App = () => {
       <Text>
         <Text weight="bold">Hypothesis:</Text> {triage.hypothesis}
       </Text>
+      {triage.matchedKeywords && triage.matchedKeywords.length > 0 ? (
+        <Text>
+          <Text weight="bold">Matched signals:</Text> {triage.matchedKeywords.join(', ')}
+        </Text>
+      ) : null}
 
       <Box>
-        <Heading as="h4">Safe Verification Commands</Heading>
+        <Heading as="h4">Safe Read-Only Verification Commands</Heading>
         <CodeBlock language="bash" text={triage.checks.join('\n')} />
       </Box>
+
+      {triage.escalation && triage.escalation.length > 0 ? (
+        <Box>
+          <Heading as="h4">Escalation Checklist</Heading>
+          {triage.escalation.map((step, idx) => (
+            <Text key={idx}>• {step}</Text>
+          ))}
+        </Box>
+      ) : null}
 
       <Box>
         <Heading as="h4">Matching Confluence Runbooks</Heading>
@@ -93,22 +186,55 @@ const App = () => {
             </Text>
           ))
         ) : (
-          <Text>No matching Confluence pages found for "{triage.runbookQuery}".</Text>
+          <Text>No matching Confluence pages found for &quot;{triage.runbookQuery}&quot;.</Text>
         )}
       </Box>
 
-      <Inline space="space.100">
-        <Button appearance="primary" onClick={handleDraftPostMortem}>
-          Draft Post-Mortem
+      <Inline space="space.100" shouldWrap>
+        <Button
+          appearance="primary"
+          isDisabled={busyAction !== ''}
+          onClick={handlePostComment}
+        >
+          {busyAction === 'comment' ? 'Posting...' : 'Post Triage Comment'}
         </Button>
-        <Button appearance="subtle" onClick={runTriage}>
+        <Button
+          appearance="default"
+          isDisabled={busyAction !== ''}
+          onClick={handleDraftPostMortem}
+        >
+          {busyAction === 'draft' ? 'Drafting...' : 'Draft Post-Mortem'}
+        </Button>
+        <Button appearance="subtle" isDisabled={busyAction !== ''} onClick={runTriage}>
           Re-run Triage
         </Button>
       </Inline>
 
+      {spaceOptions.length > 0 ? (
+        <Stack space="space.100">
+          <Heading as="h4">Publish Post-Mortem to Confluence</Heading>
+          <Inline space="space.100" alignBlock="center" shouldWrap>
+            <Select
+              appearance="default"
+              options={spaceOptions}
+              value={selectedSpace}
+              onChange={(opt) => setSelectedSpace(opt)}
+              placeholder="Select Confluence space"
+            />
+            <Button
+              appearance="primary"
+              isDisabled={busyAction !== '' || !selectedSpace}
+              onClick={handlePublishPage}
+            >
+              {busyAction === 'publish' ? 'Publishing...' : 'Publish Page'}
+            </Button>
+          </Inline>
+        </Stack>
+      ) : null}
+
       {postMortem ? (
         <Box>
-          <Heading as="h4">Confluence Post-Mortem Draft</Heading>
+          <Heading as="h4">Confluence Post-Mortem Draft (Markdown)</Heading>
           <CodeBlock language="markdown" text={postMortem} />
         </Box>
       ) : null}
