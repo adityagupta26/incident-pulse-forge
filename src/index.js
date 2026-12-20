@@ -40,17 +40,57 @@ async function searchConfluenceRunbooks(query) {
 }
 
 async function listConfluenceSpaces() {
-  const res = await api.asApp().requestConfluence(
-    route`/wiki/rest/api/space?limit=25`
-  );
-  if (!res.ok) {
-    return [];
+  const seen = new Map();
+  const addSpace = (key, name) => {
+    const cleanKey = String(key || '').trim();
+    if (cleanKey && !seen.has(cleanKey)) {
+      seen.set(cleanKey, { key: cleanKey, name: String(name || cleanKey).trim() });
+    }
+  };
+
+  // 1. Confluence REST API v1 spaces endpoint
+  try {
+    const res = await api.asApp().requestConfluence(route`/wiki/rest/api/space?limit=25`);
+    if (res.ok) {
+      const data = await res.json();
+      for (const space of data.results || []) {
+        addSpace(space.key, space.name);
+      }
+    } else {
+      console.warn(`listConfluenceSpaces v1 failed: ${res.status}`);
+    }
+  } catch (err) {
+    console.warn(`listConfluenceSpaces v1 error: ${err.message}`);
   }
-  const data = await res.json();
-  return (data.results || []).map((space) => ({
-    key: space.key,
-    name: space.name,
-  }));
+
+  // 2. Fallback: extract spaces from accessible pages via CQL search (uses verified search:confluence scope)
+  if (seen.size === 0) {
+    try {
+      const cql = 'type = page';
+      const res = await api.asApp().requestConfluence(
+        route`/wiki/rest/api/content/search?cql=${cql}&expand=space&limit=25`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        for (const page of data.results || []) {
+          if (page.space?.key) {
+            addSpace(page.space.key, page.space.name || page.space.key);
+          } else {
+            const match = String(page._links?.webui || '').match(/\/spaces\/([^/]+)\//);
+            if (match && match[1]) {
+              addSpace(match[1], match[1]);
+            }
+          }
+        }
+      } else {
+        console.warn(`listConfluenceSpaces CQL fallback failed: ${res.status}`);
+      }
+    } catch (err) {
+      console.warn(`listConfluenceSpaces CQL fallback error: ${err.message}`);
+    }
+  }
+
+  return Array.from(seen.values());
 }
 
 async function publishConfluencePostMortem(result, spaceKey) {

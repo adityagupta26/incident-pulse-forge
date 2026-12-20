@@ -12,6 +12,7 @@ import ForgeReconciler, {
   Select,
   Stack,
   Text,
+  Textfield,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
@@ -19,6 +20,7 @@ const App = () => {
   const [data, setData] = useState(null);
   const [spaces, setSpaces] = useState([]);
   const [selectedSpace, setSelectedSpace] = useState(null);
+  const [manualSpaceKey, setManualSpaceKey] = useState('');
   const [postMortem, setPostMortem] = useState('');
   const [publishedPage, setPublishedPage] = useState(null);
   const [commentNotice, setCommentNotice] = useState('');
@@ -76,15 +78,16 @@ const App = () => {
   };
 
   const handlePublishPage = async () => {
-    if (!selectedSpace?.value) {
-      setError('Select a Confluence space first.');
+    const spaceKey = selectedSpace?.value || manualSpaceKey.trim();
+    if (!spaceKey) {
+      setError('Select or enter a Confluence space key first.');
       return;
     }
     setError('');
     setPublishedPage(null);
     setBusyAction('publish');
     try {
-      const res = await invoke('publishPostMortem', { spaceKey: selectedSpace.value });
+      const res = await invoke('publishPostMortem', { spaceKey });
       setPostMortem(res.markdown || '');
       setPublishedPage(res.page || null);
     } catch (err) {
@@ -210,10 +213,10 @@ const App = () => {
         </Button>
       </Inline>
 
-      {spaceOptions.length > 0 ? (
-        <Stack space="space.100">
-          <Heading as="h4">Publish Post-Mortem to Confluence</Heading>
-          <Inline space="space.100" alignBlock="center" shouldWrap>
+      <Stack space="space.100">
+        <Heading as="h4">Publish Post-Mortem to Confluence</Heading>
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          {spaceOptions.length > 0 ? (
             <Select
               appearance="default"
               options={spaceOptions}
@@ -221,16 +224,23 @@ const App = () => {
               onChange={(opt) => setSelectedSpace(opt)}
               placeholder="Select Confluence space"
             />
-            <Button
-              appearance="primary"
-              isDisabled={busyAction !== '' || !selectedSpace}
-              onClick={handlePublishPage}
-            >
-              {busyAction === 'publish' ? 'Publishing...' : 'Publish Page'}
-            </Button>
-          </Inline>
-        </Stack>
-      ) : null}
+          ) : (
+            <Textfield
+              name="spaceKey"
+              value={manualSpaceKey}
+              onChange={(e) => setManualSpaceKey(e.target.value)}
+              placeholder="Confluence space key (e.g. ENG)"
+            />
+          )}
+          <Button
+            appearance="primary"
+            isDisabled={busyAction !== '' || !(selectedSpace?.value || manualSpaceKey.trim())}
+            onClick={handlePublishPage}
+          >
+            {busyAction === 'publish' ? 'Publishing...' : 'Publish Page'}
+          </Button>
+        </Inline>
+      </Stack>
 
       {postMortem ? (
         <Box>
