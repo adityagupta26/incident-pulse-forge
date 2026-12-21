@@ -305,7 +305,7 @@ const App = () => {
           ))}
           {(data.state.followUps || []).map((fu) => (
             <Text key={fu.key}>
-              • Follow-up: {fu.url ? <Link href={fu.url}>{fu.key}</Link> : fu.key} — {fu.summary}
+              • Follow-up: {fu.url && !fu.url.includes('api.atlassian.com') ? <Link href={fu.url}>{fu.key}</Link> : <Text weight="bold">{fu.key}</Text>} — {fu.summary}
             </Text>
           ))}
         </Box>

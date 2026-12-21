@@ -60,11 +60,12 @@ async function saveIncidentState(issueKey, nextState) {
   return nextState;
 }
 
-async function createFollowUpJiraTasks(result) {
+async function createFollowUpJiraTasks(result, siteUrl) {
   const projectKey = result.projectKey;
   if (!projectKey) {
     throw new Error('Could not determine Jira project key for follow-up tasks.');
   }
+  const cleanSiteUrl = String(siteUrl || '').replace(/\/+$/, '');
   const templates = buildFollowUpIssues(result);
   const created = [];
 
@@ -94,10 +95,13 @@ async function createFollowUpJiraTasks(result) {
       throw new Error(`Failed to create follow-up task: ${res.status} ${text}`);
     }
     const issue = await res.json();
+    const issueUrl = cleanSiteUrl
+      ? `${cleanSiteUrl}/browse/${issue.key}`
+      : '';
     created.push({
       key: issue.key,
       summary: tpl.summary,
-      url: issue.self ? issue.self.replace(/\/rest\/api\/3\/issue\/.*$/, `/browse/${issue.key}`) : '',
+      url: issueUrl,
     });
   }
 
@@ -313,8 +317,9 @@ resolver.define('postTriageComment', async (req) => {
 
 resolver.define('createFollowUps', async (req) => {
   const issueKey = getIssueKey(req);
+  const siteUrl = req.context?.siteUrl || '';
   const result = await triageIssueByKey(issueKey);
-  const followUps = await createFollowUpJiraTasks(result);
+  const followUps = await createFollowUpJiraTasks(result, siteUrl);
   const nextState = {
     ...result.state,
     lastTriagedAt: new Date().toISOString(),
