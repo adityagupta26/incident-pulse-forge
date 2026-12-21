@@ -6,19 +6,102 @@ const {
   buildPostMortemMarkdown,
   buildPostMortemStorageHtml,
   buildJiraTriageAdf,
+  buildFollowUpIssues,
 } = require('./triage');
+
+const STATE_PROPERTY_KEY = 'incidentpulse.state';
 
 const resolver = new Resolver();
 
 async function fetchJiraIssue(issueKey) {
   const res = await api.asApp().requestJira(
-    route`/rest/api/3/issue/${issueKey}?fields=summary,description,priority,status,labels`
+    route`/rest/api/3/issue/${issueKey}?fields=summary,description,priority,status,labels,project`
   );
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`Failed to fetch Jira issue ${issueKey}: ${res.status} ${text}`);
   }
   return res.json();
+}
+
+async function getIncidentState(issueKey) {
+  try {
+    const res = await api.asApp().requestJira(
+      route`/rest/api/3/issue/${issueKey}/properties/${STATE_PROPERTY_KEY}`
+    );
+    if (!res.ok) {
+      return { comments: [], pages: [], followUps: [], lastTriagedAt: null };
+    }
+    const data = await res.json();
+    const val = data.value || {};
+    return {
+      comments: Array.isArray(val.comments) ? val.comments : [],
+      pages: Array.isArray(val.pages) ? val.pages : [],
+      followUps: Array.isArray(val.followUps) ? val.followUps : [],
+      lastTriagedAt: val.lastTriagedAt || null,
+    };
+  } catch {
+    return { comments: [], pages: [], followUps: [], lastTriagedAt: null };
+  }
+}
+
+async function saveIncidentState(issueKey, nextState) {
+  const res = await api.asApp().requestJira(
+    route`/rest/api/3/issue/${issueKey}/properties/${STATE_PROPERTY_KEY}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(nextState),
+    }
+  );
+  if (!res.ok) {
+    console.warn(`saveIncidentState failed for ${issueKey}: ${res.status}`);
+  }
+  return nextState;
+}
+
+async function createFollowUpJiraTasks(result) {
+  const projectKey = result.projectKey;
+  if (!projectKey) {
+    throw new Error('Could not determine Jira project key for follow-up tasks.');
+  }
+  const templates = buildFollowUpIssues(result);
+  const created = [];
+
+  for (const tpl of templates) {
+    const res = await api.asApp().requestJira(route`/rest/api/3/issue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          project: { key: projectKey },
+          issuetype: { name: 'Task' },
+          summary: tpl.summary,
+          labels: tpl.labels,
+          description: {
+            type: 'doc',
+            version: 1,
+            content: tpl.description.split('\n\n').map((para) => ({
+              type: 'paragraph',
+              content: [{ type: 'text', text: para }],
+            })),
+          },
+        },
+      }),
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Failed to create follow-up task: ${res.status} ${text}`);
+    }
+    const issue = await res.json();
+    created.push({
+      key: issue.key,
+      summary: tpl.summary,
+      url: issue.self ? issue.self.replace(/\/rest\/api\/3\/issue\/.*$/, `/browse/${issue.key}`) : '',
+    });
+  }
+
+  return created;
 }
 
 async function searchConfluenceRunbooks(query) {
@@ -174,17 +257,23 @@ async function triageIssueByKey(issueKey) {
   const description = issue.fields?.description || '';
   const priority = issue.fields?.priority?.name || 'Medium';
   const status = issue.fields?.status?.name || 'Open';
+  const projectKey = issue.fields?.project?.key || '';
 
   const triage = classifyIncident(summary, description, priority);
-  const runbooks = await searchConfluenceRunbooks(triage.runbookQuery);
+  const [runbooks, state] = await Promise.all([
+    searchConfluenceRunbooks(triage.runbookQuery),
+    getIncidentState(issueKey),
+  ]);
 
   return {
     issueKey,
+    projectKey,
     summary,
     priority,
     status,
     triage,
     runbooks,
+    state,
   };
 }
 
@@ -210,7 +299,29 @@ resolver.define('postTriageComment', async (req) => {
   const result = await triageIssueByKey(issueKey);
   const adf = buildJiraTriageAdf(result);
   const comment = await postJiraComment(issueKey, adf);
-  return { issueKey, ...comment };
+  const nextState = {
+    ...result.state,
+    lastTriagedAt: new Date().toISOString(),
+    comments: [
+      { id: comment.commentId, postedAt: new Date().toISOString() },
+      ...(result.state.comments || []),
+    ].slice(0, 10),
+  };
+  await saveIncidentState(issueKey, nextState);
+  return { issueKey, ...comment, state: nextState };
+});
+
+resolver.define('createFollowUps', async (req) => {
+  const issueKey = getIssueKey(req);
+  const result = await triageIssueByKey(issueKey);
+  const followUps = await createFollowUpJiraTasks(result);
+  const nextState = {
+    ...result.state,
+    lastTriagedAt: new Date().toISOString(),
+    followUps: [...followUps, ...(result.state.followUps || [])].slice(0, 20),
+  };
+  await saveIncidentState(issueKey, nextState);
+  return { issueKey, followUps, state: nextState };
 });
 
 resolver.define('generatePostMortem', async (req) => {
@@ -227,7 +338,16 @@ resolver.define('publishPostMortem', async (req) => {
   const result = await triageIssueByKey(issueKey);
   const page = await publishConfluencePostMortem(result, spaceKey, spaceId);
   const markdown = buildPostMortemMarkdown(result);
-  return { ...result, markdown, page };
+  const nextState = {
+    ...result.state,
+    lastTriagedAt: new Date().toISOString(),
+    pages: [
+      { pageId: page.pageId, title: page.title, url: page.url, spaceKey: page.spaceKey, publishedAt: new Date().toISOString() },
+      ...(result.state.pages || []),
+    ].slice(0, 10),
+  };
+  await saveIncidentState(issueKey, nextState);
+  return { ...result, markdown, page, state: nextState };
 });
 
 exports.panelResolverHandler = resolver.getDefinitions();

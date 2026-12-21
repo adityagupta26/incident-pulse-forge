@@ -413,6 +413,22 @@ function buildJiraTriageAdf({ issueKey, triage, runbooks = [] }) {
   };
 }
 
+function buildFollowUpIssues({ issueKey, summary, triage }) {
+  const shortSummary = String(summary || issueKey).slice(0, 72);
+  return [
+    {
+      summary: `[Post-Incident] Add regression alert / SLO rule for ${issueKey}`,
+      description: `Follow-up from IncidentPulse triage of ${issueKey} (${triage.category}).\n\nOriginal incident: ${shortSummary}\nSuggested owner: ${triage.ownerTeam}\n\nGoal: Add an alert or SLO burn-rate rule that detects this failure pattern earlier.`,
+      labels: ['incidentpulse', 'post-incident', 'observability'],
+    },
+    {
+      summary: `[Post-Incident] Update runbook for ${triage.category} (${issueKey})`,
+      description: `Follow-up from IncidentPulse triage of ${issueKey}.\n\nCapture verified mitigation steps, exact thresholds, and rollback instructions discovered during the incident.\n\nSuggested owner: ${triage.ownerTeam}`,
+      labels: ['incidentpulse', 'post-incident', 'runbook'],
+    },
+  ];
+}
+
 module.exports = {
   PATTERNS,
   extractPlainText,
@@ -421,4 +437,5 @@ module.exports = {
   buildPostMortemMarkdown,
   buildPostMortemStorageHtml,
   buildJiraTriageAdf,
+  buildFollowUpIssues,
 };

@@ -24,6 +24,7 @@ const App = () => {
   const [postMortem, setPostMortem] = useState('');
   const [publishedPage, setPublishedPage] = useState(null);
   const [commentNotice, setCommentNotice] = useState('');
+  const [followUpNotice, setFollowUpNotice] = useState('');
   const [busyAction, setBusyAction] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -70,8 +71,29 @@ const App = () => {
     try {
       const res = await invoke('postTriageComment');
       setCommentNotice(`Posted triage brief to ${res.issueKey} (comment #${res.commentId}).`);
+      if (res.state) {
+        setData((prev) => (prev ? { ...prev, state: res.state } : prev));
+      }
     } catch (err) {
       setError(err.message || 'Failed to post triage comment');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleCreateFollowUps = async () => {
+    setError('');
+    setFollowUpNotice('');
+    setBusyAction('followups');
+    try {
+      const res = await invoke('createFollowUps');
+      const keys = (res.followUps || []).map((f) => f.key).join(', ');
+      setFollowUpNotice(`Created ${res.followUps?.length || 0} follow-up Jira task(s): ${keys}.`);
+      if (res.state) {
+        setData((prev) => (prev ? { ...prev, state: res.state } : prev));
+      }
+    } catch (err) {
+      setError(err.message || 'Failed to create follow-up tasks');
     } finally {
       setBusyAction('');
     }
@@ -93,6 +115,9 @@ const App = () => {
       });
       setPostMortem(res.markdown || '');
       setPublishedPage(res.page || null);
+      if (res.state) {
+        setData((prev) => (prev ? { ...prev, state: res.state } : prev));
+      }
     } catch (err) {
       setError(err.message || 'Failed to publish Confluence post-mortem');
     } finally {
@@ -149,6 +174,12 @@ const App = () => {
       {commentNotice ? (
         <SectionMessage appearance="success" title="Comment Posted">
           <Text>{commentNotice}</Text>
+        </SectionMessage>
+      ) : null}
+
+      {followUpNotice ? (
+        <SectionMessage appearance="success" title="Follow-Up Tasks Created">
+          <Text>{followUpNotice}</Text>
         </SectionMessage>
       ) : null}
 
@@ -211,6 +242,13 @@ const App = () => {
         <Button
           appearance="default"
           isDisabled={busyAction !== ''}
+          onClick={handleCreateFollowUps}
+        >
+          {busyAction === 'followups' ? 'Creating...' : 'Create Follow-Up Tasks'}
+        </Button>
+        <Button
+          appearance="default"
+          isDisabled={busyAction !== ''}
           onClick={handleDraftPostMortem}
         >
           {busyAction === 'draft' ? 'Drafting...' : 'Draft Post-Mortem'}
@@ -248,6 +286,30 @@ const App = () => {
           </Button>
         </Inline>
       </Stack>
+
+      {data.state &&
+      ((data.state.pages && data.state.pages.length > 0) ||
+        (data.state.followUps && data.state.followUps.length > 0) ||
+        (data.state.comments && data.state.comments.length > 0)) ? (
+        <Box>
+          <Heading as="h4">IncidentPulse History</Heading>
+          {data.state.comments && data.state.comments.length > 0 ? (
+            <Text>
+              • Posted {data.state.comments.length} triage comment(s) (latest: #{data.state.comments[0].id})
+            </Text>
+          ) : null}
+          {(data.state.pages || []).map((pg) => (
+            <Text key={pg.pageId}>
+              • Post-mortem: <Link href={pg.url}>{pg.title}</Link> ({pg.spaceKey})
+            </Text>
+          ))}
+          {(data.state.followUps || []).map((fu) => (
+            <Text key={fu.key}>
+              • Follow-up: {fu.url ? <Link href={fu.url}>{fu.key}</Link> : fu.key} — {fu.summary}
+            </Text>
+          ))}
+        </Box>
+      ) : null}
 
       {postMortem ? (
         <Box>

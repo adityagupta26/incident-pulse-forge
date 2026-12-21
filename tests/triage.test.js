@@ -7,6 +7,7 @@ const {
   buildPostMortemMarkdown,
   buildPostMortemStorageHtml,
   buildJiraTriageAdf,
+  buildFollowUpIssues,
 } = require('../src/triage');
 
 test('classifies OOMKilled incident as SEV-1 High confidence with kubectl checks', () => {
@@ -132,4 +133,17 @@ test('generates valid Jira ADF triage comment document', () => {
   assert.equal(adf.version, 1);
   assert.ok(adf.content.some((node) => node.type === 'codeBlock'));
   assert.ok(adf.content.some((node) => node.type === 'bulletList'));
+});
+
+test('generates structured follow-up Jira task templates', () => {
+  const triage = classifyIncident('Strimzi Kafka consumer lag spiking', 'DLQ offset stalled', 'High');
+  const tasks = buildFollowUpIssues({
+    issueKey: 'KAN-1',
+    summary: 'Strimzi Kafka consumer lag spiking',
+    triage,
+  });
+  assert.equal(tasks.length, 2);
+  assert.match(tasks[0].summary, /\[Post-Incident\].*KAN-1/);
+  assert.ok(tasks[0].labels.includes('incidentpulse'));
+  assert.match(tasks[1].summary, /runbook/i);
 });
